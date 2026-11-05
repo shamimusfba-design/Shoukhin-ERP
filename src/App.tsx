@@ -932,8 +932,15 @@ export default function App() {
         lastSync: new Date().toISOString(),
         revision: (order.revision || 1) + 1,
       };
+      setErpState((prev) => ({
+        ...prev,
+        Orders: [
+          bookedOrder,
+          ...prev.Orders.filter((o) => o.id !== bookedOrder.id && (!bookedOrder.cid || o.cid !== bookedOrder.cid)),
+        ],
+      }));
       await saveErpRecord('Orders', bookedOrder);
-      showToast(`Booked in Steadfast! Tracking: ${bookedOrder.tracking}`);
+      showToast(`⚡ Steadfast এ সফলভাবে বুক হয়েছে! ট্র্যাকিং: ${bookedOrder.tracking}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     } finally {

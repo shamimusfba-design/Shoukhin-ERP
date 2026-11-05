@@ -468,31 +468,76 @@ export const OrderFormModal: React.FC<{
         </details>
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
-          <div>
-            {initial.id && !initial.cid && !initial.tracking && (
-              <button
-                type="button"
-                onClick={() => onBookSteadfast(initial as OrderRecord)}
-                className="min-h-[40px] px-3.5 rounded-xl border border-emerald-600 text-emerald-600 dark:text-emerald-400 text-xs font-medium cursor-pointer"
-              >
-                Send to Steadfast Courier
-              </button>
-            )}
-          </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[42px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium cursor-pointer"
+              disabled={bookingLoading}
+              className="min-h-[42px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50"
             >
-              Close
+              বাতিল (Close)
             </button>
-            {canWrite && (
+          </div>
+          <div className="flex items-center flex-wrap gap-2">
+            {canWrite && !initial.cid && !initial.tracking && (
+              <>
+                <button
+                  type="submit"
+                  disabled={bookingLoading}
+                  className="min-h-[42px] px-4 rounded-xl border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  Save ERP Only (কুরিয়ার ছাড়া সেভ)
+                </button>
+                <button
+                  type="button"
+                  disabled={bookingLoading}
+                  onClick={async () => {
+                    if (!name.trim()) {
+                      alert('অনুগ্রহ করে কাস্টমারের নাম লিখুন।');
+                      return;
+                    }
+                    const cleanPhone = normalizePhone(phone);
+                    if (!/^01[3-9]\d{8}$/.test(cleanPhone)) {
+                      alert('Steadfast কুরিয়ারের জন্য ১১ ডিজিটের সঠিক মোবাইল নম্বর প্রয়োজন (যেমন 017XXXXXXXX বা 019XXXXXXXX)');
+                      return;
+                    }
+                    if (!address.trim()) {
+                      alert('অনুগ্রহ করে কাস্টমারের ডেলিভারি ঠিকানা লিখুন।');
+                      return;
+                    }
+                    setBookingLoading(true);
+                    try {
+                      const order = buildOrderRecord();
+                      await onBookSteadfast(order);
+                    } catch (e: any) {
+                      alert(e?.message || 'Booking failed');
+                    } finally {
+                      setBookingLoading(false);
+                    }
+                  }}
+                  className="min-h-[42px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-2 cursor-pointer shadow-md disabled:opacity-50"
+                >
+                  {bookingLoading ? (
+                    <>
+                      <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                      <span>Steadfast এ বুক হচ্ছে...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Truck className="w-4 h-4" />
+                      <span>⚡ Save & Book Courier (সেভ এবং কুরিয়ার বুক)</span>
+                    </>
+                  )}
+                </button>
+              </>
+            )}
+            {canWrite && (initial.cid || initial.tracking) && (
               <button
                 type="submit"
-                className="min-h-[42px] px-6 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                disabled={bookingLoading}
+                className="min-h-[42px] px-6 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
-                Save Order
+                Save Changes (পরিবর্তন সেভ করুন)
               </button>
             )}
           </div>

@@ -29,6 +29,7 @@ import { ComboFormModal } from './ComboFormModal';
 export const AppModals: React.FC = () => {
   const {
     erpState,
+    setErpState,
     today,
     canWrite,
     catalog,
@@ -73,11 +74,21 @@ export const AppModals: React.FC = () => {
           today={today}
           canWrite={canWrite}
           onClose={() => setOrderModal(null)}
-          onBookSteadfast={handleBookSteadfastOrder}
-          onSave={async (saved) => {
-            await saveErpRecord('Orders', saved);
+          onBookSteadfast={async (ord) => {
+            await handleBookSteadfastOrder(ord);
             setOrderModal(null);
-            showToast('Order saved');
+          }}
+          onSave={async (saved) => {
+            setErpState((prev) => ({
+              ...prev,
+              Orders: [
+                saved,
+                ...prev.Orders.filter((o) => o.id !== saved.id),
+              ],
+            }));
+            setOrderModal(null);
+            await saveErpRecord('Orders', saved);
+            showToast('অর্ডার সফলভাবে সেভ হয়েছে!');
           }}
         />
       )}
