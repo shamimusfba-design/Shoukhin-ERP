@@ -33,11 +33,15 @@ export const ImportPage: React.FC = () => {
   const [importPreview, setImportPreview] = useState<ReturnType<typeof previewSteadfastImport> | null>(null);
   const [selectedFileName, setSelectedFileName] = useState<string>('');
   const [dragActive, setDragActive] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [commitError, setCommitError] = useState<string>('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleFile = async (file: File) => {
     if (!file) return;
     setSelectedFileName(file.name);
+    setCommitError('');
     setBusy(true);
     try {
       const lower = file.name.toLowerCase();
@@ -59,43 +63,66 @@ export const ImportPage: React.FC = () => {
       );
     } catch (err) {
       setImportPreview(null);
-      showToast(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setCommitError(msg);
+      showToast(msg);
     } finally {
       setBusy(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
-  const handleCommitImport = async () => {
-    if (!importPreview || importPreview.mergedOrders.length === 0) return;
+  const applyOrdersToState = (ordersToMerge: OrderRecord[]) => {
+    setErpState((prev) => {
+      const map = new Map<string, OrderRecord>();
+      for (const o of prev.Orders) {
+        map.set(o.id, o);
+      }
+      for (const ord of ordersToMerge) {
+        map.set(ord.id, ord);
+      }
+      return {
+        ...prev,
+        Orders: Array.from(map.values()),
+      };
+    });
+  };
+
+  const handleCommitImport = async (onlyNew = false) => {
+    if (!importPreview) return;
+    const targetOrders = onlyNew ? importPreview.newOrders : importPreview.mergedOrders;
+    if (targetOrders.length === 0) return;
+
+    setCommitError('');
+    setImporting(true);
     setBusy(true);
+    setProgress({ done: 0, total: targetOrders.length });
+
     try {
-      // Optimistically merge into ERP memory state immediately
-      setErpState((prev) => {
-        const map = new Map<string, OrderRecord>();
-        for (const o of prev.Orders) {
-          map.set(o.id, o);
-        }
-        for (const ord of importPreview.mergedOrders) {
-          map.set(ord.id, ord);
-        }
-        return {
-          ...prev,
-          Orders: Array.from(map.values()),
-        };
+      applyOrdersToState(targetOrders);
+
+      await batchSaveErpRecords('Orders', targetOrders, existingDocIds, (done, total) => {
+        setProgress({ done, total });
       });
 
-      await batchSaveErpRecords('Orders', importPreview.mergedOrders, existingDocIds);
+      // Re-apply after batches finish in case mid-batch onSnapshot overwrote optimistic state
+      applyOrdersToState(targetOrders);
 
       showToast(
-        `✅ সফলভাবে ইমপোর্ট হয়েছে: ${importPreview.newCount}টি নতুন যোগ, ${importPreview.updatedCount}টি আপডেট!`
+        onlyNew
+          ? `✅ সফলভাবে ${targetOrders.length}টি নতুন অর্ডার যুক্ত হয়েছে!`
+          : `✅ সফলভাবে ইমপোর্ট হয়েছে: ${importPreview.newCount}টি নতুন যোগ, ${importPreview.updatedCount}টি আপডেট!`
       );
       setImportPreview(null);
       setSelectedFileName('');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setCommitError(msg);
+      showToast('❌ ইমপোর্ট ব্যর্থ: ' + msg);
     } finally {
+      setImporting(false);
       setBusy(false);
+      setProgress(null);
     }
   };
 
@@ -247,7 +274,7 @@ export const ImportPage: React.FC = () => {
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {importPreview.mergedOrders.slice(0, 30).map((o) => {
-                      const isUpdate = erpState.Orders.some((ex) => ex.id === o.id);
+                      const isUpdate = !importPreview.newOrders.some((no) => no.id === o.id);
                       return (
                         <tr key={o.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                           <td className="p-2.5">
@@ -280,20 +307,38 @@ export const ImportPage: React.FC = () => {
               </div>
             )}
 
+            {commitError && (
+              <div className="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{commitError}</span>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                disabled={busy || !canWrite || importPreview.mergedOrders.length === 0}
-                onClick={handleCommitImport}
+                disabled={importing || busy || !canWrite || importPreview.mergedOrders.length === 0}
+                onClick={() => handleCommitImport(false)}
                 className="min-h-[44px] px-6 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-40 cursor-pointer flex items-center gap-2 shadow-sm"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 <span>
-                  {busy
-                    ? 'ইমপোর্ট হচ্ছে...'
+                  {importing
+                    ? `ইমপোর্ট হচ্ছে... (${progress ? `${progress.done}/${progress.total}` : 'প্রস্তুত হচ্ছে'})`
                     : `Confirm & Save ${importPreview.mergedOrders.length} Orders (ইআরপিতে সেভ করুন)`}
                 </span>
               </button>
+
+              {importPreview.newCount > 0 && importPreview.updatedCount > 0 && (
+                <button
+                  type="button"
+                  disabled={importing || busy || !canWrite}
+                  onClick={() => handleCommitImport(true)}
+                  className="min-h-[44px] px-5 rounded-xl border border-emerald-600 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                >
+                  শুধু নতুন {importPreview.newCount}টি অর্ডার সেভ করুন
+                </button>
+              )}
 
               {importPreview.mergedOrders.length === 0 && (
                 <span className="text-xs text-slate-500">

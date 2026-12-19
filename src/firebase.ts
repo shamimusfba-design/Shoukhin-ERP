@@ -203,7 +203,8 @@ export async function saveErpRecord<T extends { id: string }>(table: ErpTableNam
 export async function batchSaveErpRecords<T extends { id: string }>(
   table: ErpTableName,
   items: T[],
-  existingIds: Set<string>
+  existingIds: Set<string>,
+  onProgress?: (done: number, total: number) => void
 ): Promise<void> {
   const isDemo = typeof window !== 'undefined' && (
     window.location.hostname.includes('apex-erp-demo') ||
@@ -211,15 +212,18 @@ export async function batchSaveErpRecords<T extends { id: string }>(
     window.location.search.includes('demo=true')
   );
   if (isDemo) {
-    for (const item of items) {
-      saveLocalDemoRecord(table, item);
+    for (let i = 0; i < items.length; i++) {
+      saveLocalDemoRecord(table, items[i]);
+      if (onProgress && (i % 50 === 0 || i === items.length - 1)) {
+        onProgress(i + 1, items.length);
+      }
     }
     return;
   }
 
   if (!auth.currentUser) throw new Error('Please sign in to save changes.');
   const uid = auth.currentUser.uid;
-  const chunkSize = 400;
+  const chunkSize = 100;
 
   for (let i = 0; i < items.length; i += chunkSize) {
     const slice = items.slice(i, i + chunkSize);
@@ -247,7 +251,18 @@ export async function batchSaveErpRecords<T extends { id: string }>(
       }
     }
     try {
-      await batch.commit();
+      await Promise.race([
+        batch.commit(),
+        new Promise<never>((_, reject) =>
+          setTimeout(
+            () => reject(new Error('Firebase server-এ সেভ করতে সময় বেশি লাগছে। ইন্টারনেট সংযোগ বা অন্য খোলা ট্যাব চেক করে আবার চেষ্টা করুন।')),
+            45000
+          )
+        ),
+      ]);
+      if (onProgress) {
+        onProgress(Math.min(i + slice.length, items.length), items.length);
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'erp_records');
       throw error;

@@ -1887,7 +1887,11 @@ export function previewSteadfastImport(
   let added = 0;
   let updated = 0;
   let unchanged = 0;
-  const mergedOrders: OrderRecord[] = [];
+  const newOrders: OrderRecord[] = [];
+  const updatedOrders: OrderRecord[] = [];
+
+  const normStr = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim();
+  const normDate = (v: unknown) => String(v ?? '').trim().slice(0, 10);
 
   stage.forEach((n, i) => {
     const a = n.cid ? byCid[n.cid] : null;
@@ -1902,12 +1906,18 @@ export function previewSteadfastImport(
     const existing = found[0] || null;
     if (!existing) {
       added++;
-      mergedOrders.push(n);
+      newOrders.push(n);
       return;
     }
 
+    const { _raw: _dropRaw, ...cleanExisting } = existing as OrderRecord & { _raw?: unknown };
+    const cleanDeliveredAt =
+      normDate(n.deliveredAt) && normDate(n.deliveredAt) === normDate(existing.deliveredAt)
+        ? existing.deliveredAt || normDate(n.deliveredAt)
+        : normDate(n.deliveredAt) || existing.deliveredAt || '';
+
     const merged: OrderRecord = {
-      ...existing,
+      ...cleanExisting,
       ...n,
       id: existing.id,
       cid: n.cid || existing.cid || '',
@@ -1935,36 +1945,41 @@ export function previewSteadfastImport(
       cod: n.cod ?? existing.cod,
       shippingCharge: n.shippingCharge ?? existing.shippingCharge,
       codCharge: n.codCharge ?? existing.codCharge,
-      deliveredAt: n.deliveredAt || existing.deliveredAt || '',
+      deliveredAt: cleanDeliveredAt,
       returnCharge: n.returnCharge || existing.returnCharge || 0,
       revision: (existing.revision || 1) + 1,
     };
 
-    const diffKeys: (keyof OrderRecord)[] = [
-      'cid',
-      'tracking',
-      'invoice',
-      'date',
-      'name',
-      'phone',
-      'address',
-      'district',
-      'total',
-      'cod',
-      'shippingCharge',
-      'codCharge',
-      'returnCharge',
-      'status',
-      'deliveredAt',
-    ];
-    const hasDiff = diffKeys.some((k) => JSON.stringify(existing[k] ?? null) !== JSON.stringify(merged[k] ?? null));
+    const existingNormStatus = existing.status === 'Unknown' ? 'Pending' : existing.status;
+    const hasDiff =
+      normStr(existing.cid) !== normStr(merged.cid) ||
+      normStr(existing.tracking) !== normStr(merged.tracking) ||
+      normStr(existing.invoice) !== normStr(merged.invoice) ||
+      normDate(existing.date) !== normDate(merged.date) ||
+      normStr(existing.name) !== normStr(merged.name) ||
+      normStr(existing.phone) !== normStr(merged.phone) ||
+      normStr(existing.address) !== normStr(merged.address) ||
+      normStr(existing.district) !== normStr(merged.district) ||
+      Number(existing.total ?? 0) !== Number(merged.total ?? 0) ||
+      Number(existing.cod ?? 0) !== Number(merged.cod ?? 0) ||
+      Number(existing.shippingCharge ?? 0) !== Number(merged.shippingCharge ?? 0) ||
+      Number(existing.codCharge ?? 0) !== Number(merged.codCharge ?? 0) ||
+      Number(existing.returnCharge ?? 0) !== Number(merged.returnCharge ?? 0) ||
+      existingNormStatus !== merged.status ||
+      normDate(existing.deliveredAt) !== normDate(merged.deliveredAt);
+
     if (hasDiff) {
       updated++;
-      mergedOrders.push(merged);
+      updatedOrders.push(merged);
     } else {
       unchanged++;
     }
   });
+
+  // Put newest orders first so new uploads appear immediately at the top of previews and batch writes
+  newOrders.sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+  updatedOrders.sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+  const mergedOrders = [...newOrders, ...updatedOrders];
 
   const dates = stage.map((o) => o.date).sort();
   return {
@@ -1977,6 +1992,8 @@ export function previewSteadfastImport(
     unchangedCount: unchanged,
     start: dates[0] || '',
     end: dates[dates.length - 1] || '',
+    newOrders,
+    updatedOrders,
     mergedOrders,
   };
 }
