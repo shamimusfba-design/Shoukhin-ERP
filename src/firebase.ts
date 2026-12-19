@@ -205,6 +205,18 @@ export async function batchSaveErpRecords<T extends { id: string }>(
   items: T[],
   existingIds: Set<string>
 ): Promise<void> {
+  const isDemo = typeof window !== 'undefined' && (
+    window.location.hostname.includes('apex-erp-demo') ||
+    window.location.hostname.includes('demo') ||
+    window.location.search.includes('demo=true')
+  );
+  if (isDemo) {
+    for (const item of items) {
+      saveLocalDemoRecord(table, item);
+    }
+    return;
+  }
+
   if (!auth.currentUser) throw new Error('Please sign in to save changes.');
   const uid = auth.currentUser.uid;
   const chunkSize = 400;
@@ -238,6 +250,7 @@ export async function batchSaveErpRecords<T extends { id: string }>(
       await batch.commit();
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'erp_records');
+      throw error;
     }
   }
 }

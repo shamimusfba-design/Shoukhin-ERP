@@ -1716,6 +1716,62 @@ export async function readXlsxFile(file: File): Promise<Record<string, string>[]
     );
 }
 
+function parseFlexibleImportDate(raw: string): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+
+  // Excel serial number (e.g. 46331 or 46331.52)
+  if (/^\d{5}(\.\d+)?$/.test(s)) {
+    const d = new Date((Number(s) - 25569) * 86400000);
+    if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+  }
+
+  // DD/MM/YYYY or DD-MM-YYYY (with optional time)
+  const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+  if (dmy) {
+    const p1 = Number(dmy[1]);
+    const p2 = Number(dmy[2]);
+    const yr = dmy[3];
+    // Assume DD/MM/YYYY unless middle > 12 (then MM/DD/YYYY)
+    const day = p2 > 12 ? p2 : p1;
+    const month = p2 > 12 ? p1 : p2;
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${yr}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+
+  // Natural date strings like "5 Nov 2026" or "Nov 05, 2026"
+  const cleaned = s.replace(/(\d+)(st|nd|rd|th)/i, '$1');
+  const parsed = new Date(cleaned);
+  if (!Number.isNaN(parsed.getTime())) {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Dhaka',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(parsed);
+  }
+
+  return '';
+}
+
+function getRowField(row: Record<string, string>, candidates: string[]): string {
+  for (const key of candidates) {
+    if (row[key] !== undefined && row[key] !== '') return String(row[key]);
+  }
+  const lowerMap = new Map<string, string>();
+  for (const [k, v] of Object.entries(row)) {
+    lowerMap.set(k.trim().toLowerCase().replace(/[_\s-]+/g, ' '), v);
+  }
+  for (const key of candidates) {
+    const norm = key.trim().toLowerCase().replace(/[_\s-]+/g, ' ');
+    const found = lowerMap.get(norm);
+    if (found !== undefined && found !== '') return String(found);
+  }
+  return '';
+}
+
 export function previewSteadfastImport(
   rawRows: Record<string, string>[],
   existingOrders: OrderRecord[]
@@ -1729,14 +1785,26 @@ export function previewSteadfastImport(
 
   rawRows.forEach((r, idx) => {
     try {
-      const cid = String(r['Order ID'] || r['Consignment ID'] || '').trim();
-      const tracking = String(r['Tracking Code'] || '').trim();
-      if (!cid && !tracking) throw new Error('Consignment ID and tracking code both missing');
-      const createdRaw = String(r['Created At'] || r['Date'] || '').trim().slice(0, 10);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(createdRaw)) throw new Error('Invalid Created At date: ' + createdRaw);
+      const cid = getRowField(r, ['Consignment ID', 'Order ID', 'Consignment', 'CID', 'ID']).trim();
+      const tracking = getRowField(r, ['Tracking Code', 'Tracking', 'Tracking ID']).trim();
+      // Skip completely blank or footer summary rows
+      if (!cid && !tracking) {
+        const values = Object.values(r).map((v) => String(v || '').trim()).filter(Boolean);
+        if (values.length === 0 || /^(total|grand total|#)$/i.test(values[0])) return;
+        throw new Error('Consignment ID and tracking code both missing');
+      }
+      if (/^(consignment id|order id|total|#)$/i.test(cid)) return;
 
-      const delivered = normalizeStatus(r['Delivery Status'] || r['Status']);
-      const approval = normalizeStatus(r['Approval Status'] || r['Delivery Status'] || r['Status']);
+      const rawDateField = getRowField(r, ['Created At', 'Created Date', 'Order Date', 'Date']);
+      const createdRaw = parseFlexibleImportDate(rawDateField) || dhakaToday();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(createdRaw)) {
+        throw new Error('Invalid Created At date: ' + rawDateField);
+      }
+
+      const rawDeliveryStatus = getRowField(r, ['Delivery Status', 'Status']);
+      const rawApprovalStatus = getRowField(r, ['Approval Status']);
+      const delivered = normalizeStatus(rawDeliveryStatus);
+      const approval = normalizeStatus(rawApprovalStatus || rawDeliveryStatus);
       const id = cid ? 'SF-' + cid : 'SF-T-' + tracking;
 
       if (seen.has(id) || (tracking && trackingSeen.has(tracking))) {
@@ -1748,46 +1816,56 @@ export function previewSteadfastImport(
 
       const parseOptNum = (v: string | undefined) => {
         if (v === undefined || v === '' || /^null$/i.test(v)) return null;
-        const n = Number(String(v).replace(/,/g, ''));
+        const n = Number(String(v).replace(/[৳,\s]/g, ''));
         return Number.isFinite(n) ? n : null;
       };
 
-      const address = String(r['Recipient Address'] || r['Address'] || '').trim();
-      const deliveredAtRaw = String(r['Delivery Time'] || r['Delivered At'] || r['Delivery Date'] || '').trim();
+      const address = getRowField(r, ['Recipient Address', 'Address']).trim();
+      const deliveredAtRaw = getRowField(r, ['Delivery Time', 'Delivered At', 'Delivery Date', 'Updated At']).trim();
+      const deliveredAtIso = parseFlexibleImportDate(deliveredAtRaw);
+      const districtVal = getRowField(r, ['District', 'City']).trim();
+      const rawPhone = getRowField(r, ['Recipient Phone', 'Phone', 'Mobile', 'Contact']);
+      let cleanPhone = normalizePhone(rawPhone);
+      if (!/^01[3-9]\d{8}$/.test(cleanPhone) && address) {
+        const phoneInAddr = address.replace(/[০-৯]/g, (c) => String('০১২৩৪৫৬৭৮৯'.indexOf(c))).match(/01[3-9]\d{8}/);
+        if (phoneInAddr) cleanPhone = phoneInAddr[0];
+      }
 
       stage.push({
         id,
         cid,
         tracking,
-        invoice: String(r['Invoice'] || id).trim(),
+        invoice: (getRowField(r, ['Invoice']) || id).trim(),
         date: createdRaw,
-        name: String(r['Recipient Name'] || r['Customer Name'] || 'Guest').trim(),
-        phone: normalizePhone(r['Recipient Phone'] || r['Phone']),
+        name: (getRowField(r, ['Recipient Name', 'Customer Name', 'Name']) || 'Guest').trim(),
+        phone: cleanPhone,
         address,
-        district: String(r['District'] || '').trim() || districtHint(address),
-        districtInferred: !String(r['District'] || '').trim(),
-        thana: String(r['Thana'] || '').trim(),
-        total: parseOptNum(r['COD Amount']),
-        cod: parseOptNum(r['COD Amount']),
-        shippingCharge: parseOptNum(r['Shipping Charge']),
-        codCharge: parseOptNum(r['COD Charge']),
-        returnCharge: parseOptNum(r['Return Charge']) ?? 0,
+        district: districtVal || districtHint(address),
+        districtInferred: !districtVal,
+        thana: getRowField(r, ['Thana', 'Zone', 'Area']).trim(),
+        total: parseOptNum(getRowField(r, ['COD Amount', 'COD', 'Amount', 'Total'])),
+        cod: parseOptNum(getRowField(r, ['COD Amount', 'COD', 'Amount', 'Total'])),
+        shippingCharge: parseOptNum(getRowField(r, ['Shipping Charge', 'Delivery Charge', 'Charge'])),
+        codCharge: parseOptNum(getRowField(r, ['COD Charge'])),
+        returnCharge: parseOptNum(getRowField(r, ['Return Charge'])) ?? 0,
         status: delivered,
-        approval: String(r['Approval Status'] || ''),
-        approvalConflict: Boolean(r['Approval Status']) && delivered !== approval,
-        courierPayment: String(r['Payment Status'] || ''),
-        source: 'Old Data',
-        paymentStatus: 'Unknown',
+        rawStatus: rawDeliveryStatus || undefined,
+        approval: rawApprovalStatus,
+        approvalConflict: Boolean(rawApprovalStatus) && delivered !== approval,
+        courierPayment: getRowField(r, ['Payment Status']),
+        source: 'Steadfast CSV',
+        paymentStatus: delivered === 'Delivered' ? 'Paid' : 'Unknown',
         paymentMethod: 'Cash on Delivery',
-        note: String(r['Note'] || '').trim(),
-        createdAt: String(r['Created At'] || createdRaw),
-        deliveredAt: deliveredAtRaw ? deliveredAtRaw.slice(0, 10) : '',
-        approvedAt: String(r['Approved At'] || ''),
+        note: getRowField(r, ['Note']).trim(),
+        createdAt: rawDateField || createdRaw,
+        deliveredAt: deliveredAtIso || (deliveredAtRaw ? deliveredAtRaw.slice(0, 10) : ''),
+        approvedAt: getRowField(r, ['Approved At']),
+        lastSync: new Date().toISOString(),
         lines: [],
         stockReturns: {},
         stockReserved: true,
-        dispatched: ['Delivered', 'Partial', 'Returned'].includes(delivered),
-        revision: 1,
+        dispatched: ['Delivered', 'Partial', 'Returned', 'Shipped'].includes(delivered),
+        revision: 2,
         imported: true,
         amountVerified: false,
         itemsVerified: false,
@@ -1832,6 +1910,11 @@ export function previewSteadfastImport(
       ...existing,
       ...n,
       id: existing.id,
+      cid: n.cid || existing.cid || '',
+      tracking: n.tracking || existing.tracking || '',
+      name: n.name && n.name !== 'Guest' ? n.name : existing.name,
+      phone: n.phone || existing.phone || '',
+      address: n.address || existing.address || '',
       lines: existing.lines || [],
       stockReturns: existing.stockReturns || {},
       district: existing.district || n.district,
@@ -1840,9 +1923,10 @@ export function previewSteadfastImport(
       financialReturns: existing.financialReturns || {},
       itemsVerified: !!existing.itemsVerified,
       finalAmount: existing.finalAmount,
-      lastSync: existing.lastSync,
+      lastSync: new Date().toISOString(),
       bookingState: existing.bookingState,
-      source: existing.source,
+      source: existing.source || n.source,
+      paymentStatus: existing.paymentStatus && existing.paymentStatus !== 'Unknown' ? existing.paymentStatus : n.paymentStatus,
       customerType: existing.customerType,
       customerTypeManual: existing.customerTypeManual,
       adAttributed: existing.adAttributed,

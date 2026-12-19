@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Search, Plus, Printer, Truck, ExternalLink, RefreshCw, AlertTriangle, CheckCircle2, ClipboardPaste } from 'lucide-react';
+import { Search, Plus, Printer, Truck, ExternalLink, RefreshCw, AlertTriangle, CheckCircle2, ClipboardPaste, Upload } from 'lucide-react';
 import { SteadfastPasteModal } from '../components/modals/SteadfastPasteModal';
 import { saveErpRecord } from '../firebase';
 import { useErp } from '../context/ErpContext';
@@ -19,6 +19,7 @@ export const OrdersPage: React.FC = () => {
     handleDirectFetchConsignment,
     setPrintOrder,
     setErpState,
+    setPage,
     showToast,
     busy,
   } = useErp();
@@ -112,6 +113,15 @@ export const OrdersPage: React.FC = () => {
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
                     <span>⚡ Auto-Sync Steadfast</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setPage('Import')}
+                    className="min-h-[42px] px-3.5 rounded-xl border border-teal-500/30 bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 hover:bg-teal-100 text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap transition-all"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>📤 CSV / Excel আপলোড</span>
                   </button>
 
                   <button

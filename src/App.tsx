@@ -155,6 +155,7 @@ const NAV_ITEMS: { id: NavPage; label: string; icon: React.FC<{ className?: stri
   { id: 'Suggestions', label: 'Suggestions', icon: Lightbulb },
   { id: 'Customers', label: 'Customers', icon: Users },
   { id: 'Ads', label: 'Ads', icon: Megaphone },
+  { id: 'Import', label: 'Import CSV', icon: Upload },
   { id: 'Courier', label: 'Courier', icon: Truck },
   { id: 'Team & Roles', label: 'Admin Access', icon: ShieldCheck },
   { id: 'Settings', label: 'Settings', icon: SettingsIcon },
@@ -400,8 +401,13 @@ export default function App() {
           }
           const baseOrd = uniqueOrdersMap.get(ordKey);
           if (baseOrd) {
-            // Prefer verified status from Steadfast
-            if ((baseOrd.status === 'Delivered' || baseOrd.status === 'In Review' || baseOrd.status === 'Partial') && ord.status === 'Pending') {
+            // Prefer verified status from Steadfast for un-synced legacy rows; otherwise Firestore wins
+            if (
+              !cleanOrd.lastSync &&
+              (cleanOrd.revision || 1) <= 1 &&
+              (baseOrd.status === 'Delivered' || baseOrd.status === 'In Review' || baseOrd.status === 'Partial') &&
+              cleanOrd.status === 'Pending'
+            ) {
               uniqueOrdersMap.set(ordKey, { ...cleanOrd, ...baseOrd });
             } else {
               uniqueOrdersMap.set(ordKey, { ...baseOrd, ...cleanOrd });
